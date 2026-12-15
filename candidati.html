@@ -19,6 +19,7 @@ const form=document.getElementById('candidate'),lang=document.getElementById('la
 const translated=[...document.querySelectorAll('[data-en]')];translated.forEach(x=>x.dataset.ro=x.textContent);
 function say(ro,english){msg=[ro,english];status.textContent=msg[en?1:0]}
 lang.onclick=()=>{en=!en;document.documentElement.lang=en?'en':'ro';document.title=en?'Audervia | Work in the Netherlands':'Audervia | Muncă în Țările de Jos';lang.textContent=en?'Română':'English';lang.lang=en?'ro':'en';translated.forEach(x=>x.textContent=x.dataset[en?'en':'ro']);form.elements.form_lang.value=en?'en':'ro';if(msg)status.textContent=msg[en?1:0]};
+if(new URLSearchParams(location.search).get('lang')==='en')lang.click();
 function sectors(){return [...form.querySelectorAll('[name=sector]:checked')].map(x=>x.value)}
 function toggle(){const s=sectors();for(const [id,n,show,req] of [['otherbox','other_sector',s.includes('other'),true],['vcabox','vca',s.some(x=>['construction','metal','welding','electrical','plumbing','painting','carpentry','roofing','scaffolding','roadworks','installation','shipyard','maintenance'].includes(x)),true],['forkbox','forklift_cert',s.some(x=>['logistics','warehouse','forklift','production'].includes(x)),false]]){document.getElementById(id).hidden=!show;const f=form.elements[n];f.disabled=!show;f.required=show&&req;if(!show)f.value=''}}
 form.addEventListener('change',toggle);toggle();
