@@ -1,0 +1,1 @@
+{"name":"audervia-kandidaten-neon","private":true,"engines":{"node":">=22.16.0 <25"},"scripts":{"start":"node server.mjs","test":"node --test test.mjs"},"dependencies":{"pg":"8.16.3"}}
