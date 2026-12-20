@@ -83,9 +83,9 @@ export async function makeServer({db,admin,secret}) {
      const id=randomUUID(),who=sign('email:'+input.data.email);
      const ok=await db.transaction(async query=>{
        const now=Date.now();
-       await query('DELETE FROM av2_limits WHERE t<?',[now-86400000]);
-       const [counts]=await query('SELECT count(*) AS total, count(CASE WHEN who=? AND t>=? THEN 1 END) AS recent FROM av2_limits',[who,now-3600000]);
-       if(Number(counts.total)>=30||Number(counts.recent)>=3)return false;
+       await query('DELETE FROM av2_limits WHERE t<?',[now-172800000]);
+       const [counts]=await query('SELECT count(CASE WHEN t>=? THEN 1 END) AS total, count(CASE WHEN who=? THEN 1 END) AS recent FROM av2_limits',[now-86400000,who]);
+       if(Number(counts.total)>=300||Number(counts.recent)>=3)return false;
        if(!(await query('INSERT INTO av2_limits(nonce,t,who) VALUES (?,?,?) ON CONFLICT DO NOTHING RETURNING nonce',[nonce,now,who])).length)return false;
        await query('INSERT INTO av2_forms(id,created,details,cv) VALUES (?,?,?,?)',[id,now,JSON.stringify(input.data),input.pdf]);
        return true;
@@ -101,7 +101,7 @@ if(import.meta.main){
  const url=new URL(DATABASE_URL);
  if(!url.hostname.endsWith('.neon.tech'))throw Error('Expected Neon host');
  const {Pool}=await import('pg');
- const pool=new Pool({host:url.hostname,port:5432,user:decodeURIComponent(url.username),password:decodeURIComponent(url.password),database:decodeURIComponent(url.pathname.slice(1)),ssl:{rejectUnauthorized:true},max:5,connectionTimeoutMillis:15000});
+ const pool=new Pool({host:url.hostname,port:5432,user:decodeURIComponent(url.username),password:decodeURIComponent(url.password),database:decodeURIComponent(url.pathname.slice(1)),enableChannelBinding:true,ssl:{rejectUnauthorized:true},max:5,connectionTimeoutMillis:15000});
  pool.on('error',()=>console.error('Database connection interrupted'));
  const run=client=>async(sql,args=[])=>{let i=0;return (await client.query(sql.replaceAll('?',()=>'$'+(++i)),args)).rows;};
  const db={query:run(pool),transaction:async fn=>{
