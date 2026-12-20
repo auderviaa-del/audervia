@@ -5,8 +5,26 @@ import {createHash,randomUUID} from 'node:crypto';
 import {makeServer} from './server.mjs';
 test('Independent application and admin workflow',async t=>{
  const mem=new DatabaseSync(':memory:');
- const query=async(sql,args=[])=>mem.prepare(sql).all(...args);
+ let query=async(sql,args=[])=>mem.prepare(sql).all(...args);
  const db={query,transaction:async fn=>{await query('BEGIN');try{const result=await fn(query);await query('COMMIT');return result;}catch(e){await query('ROLLBACK');throw e;}}};
+ if(process.env.DATABASE_URL){
+   const {Client}=await import('pg');
+   const u=new URL(process.env.DATABASE_URL);
+   if(!u.hostname.endsWith('.neon.tech'))throw Error('Incorrect database');
+   const pg=new Client({host:u.hostname,user:decodeURIComponent(u.username),password:decodeURIComponent(u.password),database:u.pathname.slice(1),ssl:{rejectUnauthorized:true},enableChannelBinding:true,connectionTimeoutMillis:15000});
+   await pg.connect();
+   t.after(async()=>{try{await pg.query('ROLLBACK')}finally{await pg.end()}});
+   await pg.query('BEGIN');
+   await pg.query('SET LOCAL search_path TO pg_temp');
+   query=async(sql,args=[])=>{
+     let i=0;
+     const statement=sql.replace('CREATE TABLE','CREATE TEMP TABLE').replaceAll('?',()=>'$'+(++i));
+     return (await pg.query(statement,args)).rows;
+   };
+   db.query=query;
+   db.transaction=async fn=>{await query('LOCK TABLE av2_limits IN EXCLUSIVE MODE');return fn(query)};
+   console.log('Neon integration test in temporary tables');
+ }
  const password=randomUUID();
  const app=await makeServer({db,admin:password,secret:randomUUID()});
  await new Promise(resolve=>app.listen(0,'127.0.0.1',resolve));
