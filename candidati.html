@@ -33,23 +33,93 @@ form.addEventListener('submit',async e=>{e.preventDefault();if(busy)return;if(!s
 <div class="ad-head"><div><small>AUDERVIA / INTERN</small><h2 id="admin-title">Kandidatenbeheer</h2></div><button class="ad-btn secondary" type="button" id="admin-close">Sluiten ×</button></div>
 <div class="ad-body"><p id="admin-message" class="ad-status" role="status" aria-live="polite"></p>
 <div id="admin-login" class="ad-login"><h3>Beveiligde toegang</h3><p>Uitsluitend voor bevoegde beheerders. Sollicitaties en cv's zijn niet openbaar.</p><form id="admin-login-form"><label for="admin-password">Wachtwoord</label><input id="admin-password" type="password" autocomplete="current-password" maxlength="72" required><button class="ad-btn" id="admin-login-button" type="submit">Inloggen</button></form></div>
-<div id="admin-dashboard" hidden><div class="ad-toolbar"><div><strong id="admin-count">0 sollicitaties</strong><p style="margin:3px 0">Interne beoordeling · Deel geen persoonsgegevens onbevoegd.</p></div><div class="ad-actions"><button class="ad-btn secondary" id="admin-refresh" type="button">Vernieuwen</button><button class="ad-btn secondary" id="admin-logout" type="button">Uitloggen</button></div></div><div id="admin-rows"></div><div class="ad-pagination"><button class="ad-btn secondary" id="admin-prev" type="button">Vorige</button><span id="admin-page"></span><button class="ad-btn secondary" id="admin-next" type="button">Volgende</button></div><p class="ad-meta">Verwijder afgewezen sollicitaties en bijbehorende cv's volgens de bewaartermijn in de privacyverklaring. Open cv's alleen op een beveiligd apparaat.</p></div></div>
+<div id="admin-dashboard" hidden><div class="ad-toolbar"><div><strong id="admin-count">0 sollicitaties</strong><p style="margin:3px 0">Interne beoordeling · Deel geen persoonsgegevens onbevoegd.</p></div><div class="ad-actions"><button class="ad-btn" id="admin-export-cvs" type="button">Alle cv’s downloaden (ZIP)</button><button class="ad-btn secondary" id="admin-refresh" type="button">Vernieuwen</button><button class="ad-btn secondary" id="admin-logout" type="button">Uitloggen</button></div></div><p id="admin-export-status" class="ad-status" role="status" aria-live="polite"></p><div id="admin-rows"></div><div class="ad-pagination"><button class="ad-btn secondary" id="admin-prev" type="button">Vorige</button><span id="admin-page"></span><button class="ad-btn secondary" id="admin-next" type="button">Volgende</button></div><p class="ad-meta">Verwijder afgewezen sollicitaties en bijbehorende cv's volgens de bewaartermijn in de privacyverklaring. Open cv's alleen op een beveiligd apparaat.</p></div></div>
 </dialog>
 <script>
 (()=>{
 const $=id=>document.getElementById(id);
 const dlg=$('admin-dialog'), login=$('admin-login'), dash=$('admin-dashboard'), msg=$('admin-message'), rows=$('admin-rows'), password=$('admin-password');
 const endpoint='https://buafmosemqqrehpnvceo.supabase.co/functions/v1/audervia-kandidati-beheer', key='sb_publishable__zOAN3b0zYNtFy--PZbnPQ_NEdbi9V-';
-let session='', timer=null, page=0, total=0, generation=0, loading=false;
+let session='', timer=null, page=0, total=0, generation=0, loading=false, exportController=null;
 const message=t=>{msg.textContent=t;};
-function reset(){generation++;session='';clearTimeout(timer);timer=null;page=0;total=0;loading=false;rows.replaceChildren();login.hidden=false;dash.hidden=true;password.value='';$('admin-count').textContent='0 sollicitaties';$('admin-login-button').disabled=false;}
+function reset(){generation++;if(exportController){exportController.abort();exportController=null;}$('admin-export-cvs').disabled=false;$('admin-export-status').textContent='';session='';clearTimeout(timer);timer=null;page=0;total=0;loading=false;rows.replaceChildren();login.hidden=false;dash.hidden=true;password.value='';$('admin-count').textContent='0 sollicitaties';$('admin-login-button').disabled=false;}
 function expire(){reset();message('Je sessie is verlopen. Log opnieuw in.');}
-async function request(action,extra={},auth=session){
+async function request(action,extra={},auth=session,signal=null){
  const headers={'Content-Type':'application/json',apikey:key};if(auth)headers['x-audervia-session']=auth;
- const res=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify({action,...extra}),cache:'no-store',signal:AbortSignal.timeout(30000)});
+ const res=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify({action,...extra}),cache:'no-store',signal:signal?AbortSignal.any([AbortSignal.timeout(30000),signal]):AbortSignal.timeout(30000)});
  if(!res.ok){let detail;try{detail=(await res.json()).error;}catch{}if(res.status===401&&action!=='login'&&auth===session)expire();throw new Error(detail||'Verzoek mislukt. Probeer opnieuw.');}
  return action==='download'?res.blob():res.json();
 }
+
+// ZIP export is assembled locally from existing authenticated downloads.
+const zipCrcTable=Uint32Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=(n>>>1)^((n&1)?0xedb88320:0);return n>>>0;});
+function crc32(bytes){let crc=0xffffffff;for(const b of bytes)crc=(crc>>>8)^zipCrcTable[(crc^b)&255];return (crc^0xffffffff)>>>0;}
+function zipHeader(size,signature){const bytes=new Uint8Array(size),v=new DataView(bytes.buffer);v.setUint32(0,signature,true);return [bytes,v];}
+function cvFileName(name,used){
+ let base=Array.from(String(name||'Naam onbekend').normalize('NFC').replace(/[<>:"/\\|?*\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,'_').replace(/^\.+/,'').trim().replace(/[. ]+$/,'')).slice(0,100).join('').trim()||'Naam onbekend';
+ if(/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(base))base='CV - '+base;
+ let candidate=base+'.pdf',i=2;
+ while(used.has(candidate.toLowerCase()))candidate=base+' ('+(i++)+').pdf';
+ used.add(candidate.toLowerCase());return candidate;
+}
+function createCvZip(){
+ const local=[],central=[],encoder=new TextEncoder();let offset=0,centralSize=0,count=0;
+ const maxBytes=256*1024*1024;
+ const now=new Date(),date=((Math.max(1980,Math.min(2107,now.getFullYear()))-1980)<<9)|((now.getMonth()+1)<<5)|now.getDate(),time=(now.getHours()<<11)|(now.getMinutes()<<5)|(now.getSeconds()>>1);
+ return {
+  add(name,bytes){
+   const filename=encoder.encode(name),length=bytes.byteLength;
+   if(count>=65535||offset+30+filename.length+length+centralSize+46+filename.length+22>maxBytes)throw new Error('De export is groter dan 256 MB. Download de cv’s afzonderlijk of via de opslag.');
+   const crc=crc32(bytes),[lh,l]=zipHeader(30,0x04034b50);
+   l.setUint16(4,20,true);l.setUint16(6,0x0800,true);l.setUint16(10,time,true);l.setUint16(12,date,true);l.setUint32(14,crc,true);l.setUint32(18,length,true);l.setUint32(22,length,true);l.setUint16(26,filename.length,true);
+   const [ch,h]=zipHeader(46,0x02014b50);
+   h.setUint16(4,20,true);h.setUint16(6,20,true);h.setUint16(8,0x0800,true);h.setUint16(12,time,true);h.setUint16(14,date,true);h.setUint32(16,crc,true);h.setUint32(20,length,true);h.setUint32(24,length,true);h.setUint16(28,filename.length,true);h.setUint32(42,offset,true);
+   local.push(lh,filename,bytes);central.push(ch,filename);offset+=lh.length+filename.length+length;centralSize+=ch.length+filename.length;count++;
+  },
+  finish(){const [end,v]=zipHeader(22,0x06054b50);v.setUint16(8,count,true);v.setUint16(10,count,true);v.setUint32(12,centralSize,true);v.setUint32(16,offset,true);return new Blob([...local,...central,end],{type:'application/zip'});}
+ };
+}
+async function exportAllCvs(){
+ if(!session||exportController)return;
+ const g=generation,auth=session,controller=new AbortController();exportController=controller;
+ const button=$('admin-export-cvs'),status=$('admin-export-status');
+ const current=()=>g===generation&&auth===session&&dlg.open&&!controller.signal.aborted;
+ const check=()=>{if(!current())throw new Error('Export afgebroken.');};
+ const progress=t=>{if(current())status.textContent=t;};
+ button.disabled=true;progress('Kandidaten ophalen…');
+ try{
+  const records=[],ids=new Set();let expected=null;
+  for(let p=0;;p++){
+   check();const d=await request('list',{page:p},auth,controller.signal);check();
+   if(!Number.isInteger(d.count)||d.count<0||!Array.isArray(d.rows))throw new Error('Ongeldig kandidatenoverzicht. Probeer opnieuw.');
+   if(expected===null)expected=d.count;
+   if(d.count!==expected)throw new Error('Het kandidatenoverzicht is tijdens de export gewijzigd. Probeer opnieuw.');
+   for(const r of d.rows){if(!r.id||ids.has(r.id))throw new Error('Het kandidatenoverzicht is gewijzigd. Probeer opnieuw.');ids.add(r.id);records.push(r);}
+   if(records.length===expected)break;
+   if(!d.rows.length||records.length>expected||p>=10000)throw new Error('Het volledige kandidatenoverzicht kon niet worden opgehaald. Probeer opnieuw.');
+  }
+  const cvs=records.filter(r=>r.heeft_cv);
+  if(!cvs.length){progress('Er zijn geen cv’s om te downloaden.');return;}
+  const zip=createCvZip(),names=new Set();
+  for(let i=0;i<cvs.length;i++){
+   check();const r=cvs[i];progress('Cv '+(i+1)+' van '+cvs.length+' ophalen…');
+   const blob=await request('download',{id:r.id},auth,controller.signal);check();
+   const bytes=new Uint8Array(await blob.arrayBuffer());check();
+   if(bytes.length<5||String.fromCharCode(...bytes.subarray(0,5))!=='%PDF-')throw new Error('Een cv is geen geldig PDF-bestand. De export is niet opgeslagen.');
+   zip.add(cvFileName(r.naam,names),bytes);
+  }
+  check();progress('ZIP-bestand voorbereiden…');
+  const archive=zip.finish();check();
+  const url=URL.createObjectURL(archive),a=document.createElement('a');
+  a.href=url;a.download='Audervia-cvs-'+new Date().toISOString().slice(0,10)+'.zip';
+  document.body.append(a);try{a.click();}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+  const without=records.length-cvs.length;
+  progress('Download gestart: '+cvs.length+' cv’s'+(without?' ('+without+' sollicitaties zonder cv).':'.')+' Bewaar het ZIP-bestand alleen op een beveiligde locatie.');
+ }catch(e){if(current())status.textContent='Export niet voltooid: '+(e.message||'Probeer opnieuw.');}
+ finally{if(exportController===controller){exportController=null;button.disabled=false;}}
+}
+$('admin-export-cvs').addEventListener('click',exportAllCvs);
+
 function el(tag,txt='',cls=''){const e=document.createElement(tag);e.textContent=txt;if(cls)e.className=cls;return e;}
 function button(txt,cls,fn){const b=el('button',txt,'ad-btn '+cls);b.type='button';b.addEventListener('click',async()=>{b.disabled=true;const g=generation;try{await fn();}catch(e){if(g===generation)message(e.message);}finally{b.disabled=false;}});return b;}
 function card(r){const c=el('article','','ad-row');c.append(el('h3',r.naam||'Naam onbekend'),el('p',[r.email,r.telefoon,r.rol,r.ervaring,new Date(r.aangemaakt_op).toLocaleString('nl-NL')].filter(Boolean).join(' · '),'ad-meta'));
