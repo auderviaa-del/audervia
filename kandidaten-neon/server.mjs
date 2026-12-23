@@ -1,6 +1,6 @@
 import http from 'node:http';
 import {readFileSync} from 'node:fs';
-import {randomUUID, randomBytes, createHmac, createHash, timingSafeEqual} from 'node:crypto';
+import {randomUUID, randomBytes, createHmac, createHash, timingSafeEqual, scryptSync} from 'node:crypto';
 import {validate} from './validate.mjs';
 
 const html=readFileSync(new URL('./index.html',import.meta.url));
@@ -10,6 +10,19 @@ export async function makeServer({db,admin,secret}) {
  const q=db.query;
  await q("CREATE TABLE IF NOT EXISTS av2_forms (id text primary key, created bigint not null, details text not null, cv bytea not null, status text default 'Nieuw', notes text default '')");
  await q("CREATE TABLE IF NOT EXISTS av2_limits (nonce text primary key, t bigint not null, who text not null)");
+ await q("CREATE TABLE IF NOT EXISTS av2_calls (id text primary key REFERENCES av2_forms(id) ON DELETE CASCADE, call_status text not null, call_at bigint not null)");
+ const sessionPasswordOK=password=>{
+   if(typeof password!=='string'||password.length>72)return false;
+   if(admin.startsWith('scrypt$')){
+     const [,salt,digest]=admin.split('$');
+     if(!/^[a-f0-9]{32}$/.test(salt)||!/^[a-f0-9]{64}$/.test(digest))return false;
+     return timingSafeEqual(scryptSync(password,salt,32),Buffer.from(digest,'hex'));
+   }
+   return timingSafeEqual(sha(password),sha(admin));
+ };
+ const callStatuses=['Niet gebeld','Gebeld','Geen gehoor','Terugbellen','Geen interesse'];
+ const rowData=r=>({...JSON.parse(r.details),id:r.id,aangemaakt_op:new Date(Number(r.created)).toISOString(),status:r.status,interne_notities:r.notes,heeft_cv:true,belstatus:r.call_status||'Niet gebeld',belmoment:r.call_at?new Date(Number(r.call_at)).toISOString():null});
+ const rowSelect='SELECT f.id, f.created, f.details, f.status, f.notes, c.call_status, c.call_at FROM av2_forms f LEFT JOIN av2_calls c ON f.id=c.id';
  const sessions=new Map();
  let attempts=[],active=0;
  async function manage(body,token,reply){
@@ -19,7 +32,7 @@ export async function makeServer({db,admin,secret}) {
    if(action==='login'){
      attempts=attempts.filter(t=>now-t<900000);
      if(attempts.length>=8)return reply(429,{error:'Probeer later opnieuw.'});
-     if(typeof password!=='string'||!timingSafeEqual(sha(password),sha(admin))){
+     if(!sessionPasswordOK(password)){
        attempts.push(now);return reply(401,{error:'Onjuist wachtwoord.'});
      }
      const session=randomBytes(32).toString('hex');
@@ -29,12 +42,26 @@ export async function makeServer({db,admin,secret}) {
    if(!sessions.has(token))return reply(401,{error:'Sessie verlopen.'});
    if(action==='logout'){sessions.delete(token);return reply(200,{ok:true});}
    if(action==='list'&&Number.isSafeInteger(page)&&page>=0&&page<1000000){
-     const rows=await q('SELECT id, created, details, status, notes FROM av2_forms ORDER BY created DESC,id LIMIT 25 OFFSET ?',[25*page]);
-     return reply(200,{count:Number((await q('SELECT count(*) AS n FROM av2_forms'))[0].n),
-       rows:rows.map(r=>({...JSON.parse(r.details),id:r.id,aangemaakt_op:new Date(Number(r.created)).toISOString(),status:r.status,interne_notities:r.notes,heeft_cv:true}))});
+     const limit=body.limit===200?200:25;
+     const rows=await q(rowSelect+' ORDER BY f.created DESC,f.id LIMIT ? OFFSET ?',[limit,limit*page]);
+     return reply(200,{count:Number((await q('SELECT count(*) AS n FROM av2_forms'))[0].n),rows:rows.map(rowData)});
+   }
+   if(action==='calls'){
+     const entries=body.entries;
+     if(!Array.isArray(entries)||!entries.length||entries.length>300||entries.some(e=>!e||typeof e.id!=='string'||!/^[a-f0-9-]{36}$/.test(e.id)||!callStatuses.includes(e.status))||new Set(entries.map(e=>e.id)).size!==entries.length)return reply(400,{error:'Ongeldige belstatus of dubbele invoer.'});
+     const updated=await db.transaction(async query=>{
+       let n=0;
+       for(const entry of entries){
+         const rows=await query('INSERT INTO av2_calls(id,call_status,call_at) SELECT id,?,? FROM av2_forms WHERE id=? ON CONFLICT(id) DO UPDATE SET call_status=excluded.call_status,call_at=excluded.call_at RETURNING id',[entry.status,now,entry.id]);
+         n+=rows.length;
+       }
+       return n;
+     });
+     return reply(200,{updated});
    }
    if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id))return reply(400,{});
    let rows;
+   if(action==='get'){const [r]=await q(rowSelect+' WHERE f.id=?',[id]);return r?reply(200,rowData(r)):reply(404,{});}
    if(action==='withdraw'){
      const [item]=await q('SELECT details FROM av2_forms WHERE id=?',[id]);
      if(!item)return reply(404,{});
@@ -47,7 +74,7 @@ export async function makeServer({db,admin,secret}) {
      const [item]=await q('SELECT cv FROM av2_forms WHERE id=?',[id]);
      return item?reply(200,Buffer.from(item.cv)):reply(404,{});
    }
-   if(action==='delete')rows=await q('DELETE FROM av2_forms WHERE id=? RETURNING id',[id]);
+   if(action==='delete'){await q('DELETE FROM av2_calls WHERE id=?',[id]);rows=await q('DELETE FROM av2_forms WHERE id=? RETURNING id',[id]);}
    else if(action==='update'&&['Nieuw','In behandeling','Goedgekeurd','Afgewezen'].includes(status)&&typeof notes==='string'&&notes.length<=4000)
      rows=await q('UPDATE av2_forms SET status=?, notes=? WHERE id=? RETURNING id',[status,notes,id]);
    else return reply(400,{});
