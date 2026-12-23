@@ -35,6 +35,14 @@ export async function makeServer({db,admin,secret}) {
    }
    if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id))return reply(400,{});
    let rows;
+   if(action==='withdraw'){
+     const [item]=await q('SELECT details FROM av2_forms WHERE id=?',[id]);
+     if(!item)return reply(404,{});
+     const data=JSON.parse(item.details);
+     data.consent={...data.consent,allowed:false,withdrawnAt:data.consent?.withdrawnAt||new Date().toISOString()};
+     await q('UPDATE av2_forms SET details=? WHERE id=?',[JSON.stringify(data),id]);
+     return reply(200,{ok:true});
+   }
    if(action==='download'){
      const [item]=await q('SELECT cv FROM av2_forms WHERE id=?',[id]);
      return item?reply(200,Buffer.from(item.cv)):reply(404,{});
@@ -112,3 +120,4 @@ if(import.meta.main){
  const app=await makeServer({db,admin:ADMIN_PASSWORD,secret:APP_SECRET});
  app.listen(Number(PORT||3000),'0.0.0.0');
 }
+
