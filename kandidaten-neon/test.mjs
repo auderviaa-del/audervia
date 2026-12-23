@@ -38,12 +38,15 @@ test('Independent application and admin workflow',async t=>{
  let proof=0;
  while(createHash('sha256').update(challenge+':'+proof).digest().readUInt16BE()!==0)proof++;
  const data=new FormData();
- const fields={naam:'Test',email:'test@example.invalid',telefoon:'000',privacy:'yes',sector:'logistics',lang_ro:'native',lang_nl:'none',lang_en:'basic',ervaring:'none',location:'nl',workright:'yes',housing:'no',transport:'no',license:'B',shift:'any',available:'2027-01-01'};
+ const fields={naam:'Test',email:'test@example.invalid',telefoon:'+1 202 555 0145',birth:'1998-05-04',city:'Test',nationality:'Dutch',gender:'Female',has_bsn:'no',industry:'Logistics',target:'Picker',group:'solo',ride:'yes',car:'no',form_lang:'en',jobs:'[]',now:'Student',breaks:'School',share:'yes',privacy:'yes',sector:'logistics',lang_ro:'native',lang_nl:'none',lang_en:'basic',ervaring:'none',location:'nl',workright:'yes',housing:'no',transport:'no',license:'B',shift:'any',available:'2099-01-01'};
  for(const [k,v] of Object.entries(fields))data.set(k,v);
  const post=()=>fetch(url,{method:'POST',headers:{'x-audervia-challenge':challenge,'x-audervia-proof':String(proof)},body:data});
  assert.equal((await post()).status,400);
  const pdf='%PDF-1.4 test';
  data.set('cv',new Blob([pdf],{type:'application/pdf'}),'cv.pdf');
+ for(const [key,bad] of Object.entries({telefoon:'123',birth:'2023-02-29',available:'2022-01-01',group:'together',housing:'unsure',has_bsn:'',breaks:'',jobs:'[{}]',industry:'',now:'',ervaring:'lt1'})){
+   data.set(key,bad);assert.equal((await post()).status,400,key);data.set(key,fields[key]);
+ }
  const response=await post();assert.equal(response.status,201);
  const {reference:id}=await response.json();
  assert.equal((await post()).status,429);
@@ -57,9 +60,31 @@ test('Independent application and admin workflow',async t=>{
  await admin('update',{id,status:'In behandeling',notes:'test'});
  const list=async()=>await (await admin('list',{page:0})).json();
  assert.equal((await list()).rows[0].interne_notities,'test');
+ const row=(await list()).rows[0];
+ assert.equal(row.profile.target,'Picker');
+ assert.equal(row.history.gaps.length,1);
+ assert.equal(row.consent.allowed,true);
+ assert.equal((await admin('withdraw',{id})).status,200);
+ assert.equal((await list()).rows[0].consent.allowed,false);
  await admin('delete',{id});
  assert.equal((await list()).count,0);
  assert.equal((await admin('download',{id})).status,404);
  await admin('logout');
  assert.equal((await admin('list',{page:0})).status,401);
+});
+
+test('History and opt-in',async()=>{
+ const {validate}=await import('./validate.mjs');
+ const form=new FormData();
+ const job={company:'Example',position:'Test',place:'Test, NL',start:'2022-01-01',end:'2022-01-31',tasks:'',current:false};
+ for(const [k,v] of Object.entries({naam:'Example Test',email:'test@example.invalid',telefoon:'0040700000000',privacy:'yes',sector:'logistics',lang_ro:'native',lang_nl:'none',lang_en:'basic',ervaring:'lt1',location:'nl',workright:'yes',housing:'shared',transport:'no',license:'B',shift:'any',available:'2099-01-01',birth:'1998-05-04',city:'Test',nationality:'Dutch',gender:'Female',has_bsn:'no',industry:'Logistics',target:'Picker',group:'together',groupCode:'example',ride:'yes',car:'no',form_lang:'ro',now:'Student',breaks:'School',singleJob:'Yes'}))form.set(k,v);
+ form.set('cv',new Blob(['%PDF-test'],{type:'application/pdf'}),'cv.pdf');
+ const run=jobs=>{form.set('jobs',JSON.stringify(jobs));return validate(form,()=>null)};
+ const valid=await run([job]);
+ assert.equal(valid.data.consent.allowed,false);
+ assert.equal(valid.data.history.totalDays,31);
+ assert.equal((await run([job,{...job,start:'2022-01-20',end:'2022-02-02'}])).data.history.totalDays,33);
+ assert.equal(await run([{...job,end:'2021-12-31'}]),null);
+ assert.equal(await run([{...job,place:''}]),null);
+ assert.equal((await run([{...job,end:'',current:true}])).data.history.current,true);
 });
