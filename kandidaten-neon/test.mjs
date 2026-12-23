@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {createHash,randomUUID} from 'node:crypto';
+import {createHash,randomUUID,randomBytes,scryptSync} from 'node:crypto';
 import {makeServer} from './server.mjs';
 test('Independent application and admin workflow',async t=>{
  const mem=new DatabaseSync(':memory:');
@@ -26,7 +26,8 @@ test('Independent application and admin workflow',async t=>{
    console.log('Neon integration test in temporary tables');
  }
  const password=randomUUID();
- const app=await makeServer({db,admin:password,secret:randomUUID()});
+ const salt=randomBytes(16).toString('hex');const hash='scrypt$'+salt+'$'+scryptSync(password,salt,32).toString('hex');
+ const app=await makeServer({db,admin:hash,secret:randomUUID()});
  await new Promise(resolve=>app.listen(0,'127.0.0.1',resolve));
  t.after(()=>{app.close();mem.close()});
  const base='http://127.0.0.1:'+app.address().port;
@@ -38,7 +39,7 @@ test('Independent application and admin workflow',async t=>{
  let proof=0;
  while(createHash('sha256').update(challenge+':'+proof).digest().readUInt16BE()!==0)proof++;
  const data=new FormData();
- const fields={naam:'Test',email:'test@example.invalid',telefoon:'+1 202 555 0145',birth:'1998-05-04',city:'Test',nationality:'Dutch',gender:'Female',has_bsn:'no',industry:'Logistics',target:'Picker',group:'solo',ride:'yes',car:'no',form_lang:'en',jobs:'[]',now:'Student',breaks:'School',share:'yes',privacy:'yes',sector:'logistics',lang_ro:'native',lang_nl:'none',lang_en:'basic',ervaring:'none',location:'nl',workright:'yes',housing:'no',transport:'no',license:'B',shift:'any',available:'2099-01-01'};
+ const fields={naam:'Test',email:'test@example.invalid',telefoon:'+1 202 555 0145',birth:'1998-05-04',city:'Test',nationality:'Dutch',gender:'Female',has_bsn:'no',industry:'Logistics',target:'Picker',group:'solo',ride:'yes',car:'no',form_lang:'en',jobs:'[]',now:'Student',breaks:'School',share:'yes',privacy:'yes',sector:'logistics',lang_ro:'native',lang_nl:'none',lang_en:'b1',lang_de:'a2',lang_pl:'b2',ervaring:'none',location:'nl',workright:'yes',housing:'no',transport:'no',license:'B',shift:'any',available:'2099-01-01'};
  for(const [k,v] of Object.entries(fields))data.set(k,v);
  const post=()=>fetch(url,{method:'POST',headers:{'x-audervia-challenge':challenge,'x-audervia-proof':String(proof)},body:data});
  assert.equal((await post()).status,400);
@@ -53,6 +54,7 @@ test('Independent application and admin workflow',async t=>{
  let token='';
  const admin=(action,options={})=>fetch(base+'/api/admin',{method:'POST',headers:{'Content-Type':'application/json','x-audervia-session':token},body:JSON.stringify({action,...options})});
  assert.equal((await admin('download',{id})).status,401);
+ assert.equal((await admin('calls',{entries:[{id,status:'Gebeld'}]})).status,401);
  assert.equal((await admin('login',{password:'wrong'})).status,401);
  token=(await (await admin('login',{password})).json()).session;
  assert.equal((await admin('download',{id})).status,200);
@@ -62,6 +64,17 @@ test('Independent application and admin workflow',async t=>{
  assert.equal((await list()).rows[0].interne_notities,'test');
  const row=(await list()).rows[0];
  assert.equal(row.profile.target,'Picker');
+ assert.equal(row.belstatus,'Niet gebeld');
+ assert.equal((await admin('calls',{entries:[{id,status:'invalid'}]})).status,400);
+ assert.equal((await admin('calls',{entries:[{id,status:'Gebeld'},{id,status:'Terugbellen'}]})).status,400);
+ assert.equal((await (await admin('calls',{entries:[{id,status:'Gebeld'}]})).json()).updated,1);
+ assert.equal((await list()).rows[0].belstatus,'Gebeld');
+ assert.equal((await list()).rows[0].status,'In behandeling');
+ assert.equal((await (await admin('calls',{entries:[{id,status:'Terugbellen'}]})).json()).updated,1);
+ assert.equal((await (await admin('get',{id})).json()).belstatus,'Terugbellen');
+ assert.equal((await (await admin('list',{page:0,limit:200})).json()).rows.length,1);
+ assert.equal(JSON.parse(row.salesaanpak).talen.de,'a2');
+ assert.equal(JSON.parse(row.salesaanpak).talen.pl,'b2');
  assert.equal(row.history.gaps.length,1);
  assert.equal(row.consent.allowed,true);
  assert.equal((await admin('withdraw',{id})).status,200);
