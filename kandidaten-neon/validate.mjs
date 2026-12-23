@@ -39,8 +39,8 @@ export async function validate(form,reply){
  if(field("website"))return reply(400,{error:"Ongeldige aanvraag."});
  const naam=field("naam"),email=field("email").toLowerCase(),telefoon=field("telefoon"),ervaring=field("ervaring"),rol="Kandidaat NL (RO/EN)";
  const sectors=form.getAll("sector").map(String), allowed=["construction","logistics","warehouse","production","food","agriculture","greenhouse","cleaning","hospitality","metal","welding","electrical","plumbing","painting","carpentry","roofing","scaffolding","roadworks","installation","automotive","drivers","forklift","packaging","recycling","landscaping","moving","shipyard","assembly","maintenance","other"];
- const levels=["none","basic","intermediate","advanced","native"];
- const lang=["ro","en","nl"].map(k=>[k,field("lang_"+k)]);
+ const levels=["none","basic","intermediate","advanced","native","a1","a2","b1","b2","c1","c2"];
+ const lang=["ro","en","nl","de","pl"].map(k=>[k,field("lang_"+k)||(["de","pl"].includes(k)?"none":"")]);
  const options={ervaring:["none","lt1","1-3","3-5","5+"],location:["ro","nl","other"],workright:["yes","no","unsure"],housing:["single","shared","no"],transport:["yes","no","unsure"],license:"none AM A1 A2 A B BE C1 C1E C CE D1 D1E D DE T".split(" "),shift:["any","day","night","weekend"],vca:["yes","no","expired","unsure",""],forklift_cert:["yes","no","expired","unsure",""]};
  if(!naam||naam.length>120||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!telefoon||telefoon.length>40||field("privacy")!=="yes"||!sectors.length||sectors.length>allowed.length||sectors.some(x=>!allowed.includes(x))||lang.some(x=>!levels.includes(x[1]))||Object.entries(options).some(([k,v])=>!v.includes(field(k)))||!field("available")||!/^\d{4}-\d{2}-\d{2}$/.test(field("available"))||field("other_sector").length>160||(sectors.includes("other")&&!field("other_sector"))||field("other_lang").length>160||field("skills").length>900||field("notes").length>1000||field("city").length>100||field("certs").length>300)return reply(400,{error:"INVALID_FORM"});
  const c=calendar(), birth=field('birth'), phone=telefoon.replace(/[\s().-]/g,'').replace(/^00/,'+');
