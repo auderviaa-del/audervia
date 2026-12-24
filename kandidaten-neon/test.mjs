@@ -93,6 +93,8 @@ test('History and opt-in',async()=>{
  for(const [k,v] of Object.entries({naam:'Example Test',email:'test@example.invalid',telefoon:'0040700000000',privacy:'yes',sector:'logistics',lang_ro:'native',lang_nl:'none',lang_en:'basic',ervaring:'lt1',location:'nl',workright:'yes',housing:'shared',transport:'no',license:'B',shift:'any',available:'2099-01-01',birth:'1998-05-04',city:'Test',nationality:'Dutch',gender:'Female',has_bsn:'no',industry:'Logistics',target:'Picker',group:'together',groupCode:'example',ride:'yes',car:'no',form_lang:'ro',now:'Student',breaks:'School',singleJob:'Yes'}))form.set(k,v);
  form.set('cv',new Blob(['%PDF-test'],{type:'application/pdf'}),'cv.pdf');
  const run=jobs=>{form.set('jobs',JSON.stringify(jobs));return validate(form,()=>null)};
+ assert.equal(await run([job]),null);
+ form.set('share','yes');
  const valid=await run([job]);
  assert.equal(valid.data.consent.allowed,true);
  assert.equal(valid.data.history.totalDays,31);
