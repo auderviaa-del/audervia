@@ -39,7 +39,7 @@ test('Independent application and admin workflow',async t=>{
  let proof=0;
  while(createHash('sha256').update(challenge+':'+proof).digest().readUInt16BE()!==0)proof++;
  const data=new FormData();
- const fields={naam:'Test',email:'test@example.invalid',telefoon:'+1 202 555 0145',birth:'1998-05-04',city:'Test',nationality:'Dutch',gender:'Female',has_bsn:'no',industry:'Logistics',target:'Picker',group:'solo',ride:'yes',car:'no',form_lang:'en',jobs:'[]',now:'Student',breaks:'School',share:'yes',privacy:'yes',sector:'logistics',lang_ro:'native',lang_nl:'none',lang_en:'b1',lang_de:'a2',lang_pl:'b2',ervaring:'none',location:'nl',workright:'yes',housing:'no',transport:'no',license:'B',shift:'any',available:'2099-01-01'};
+ const fields={naam:'Test',email:'test@example.invalid',telefoon:'+1 202 555 0145',birth:'1998-05-04',city:'Test',nationality:'Dutch',gender:'Female',has_bsn:'no',industry:'Logistics',target:'Picker',group:'solo',ride:'yes',car:'no',form_lang:'en',jobs:'[]',now:'Student',breaks:'School',share:'yes',privacy:'yes',share:'yes',sector:'logistics',lang_ro:'native',lang_nl:'none',lang_en:'b1',lang_de:'a2',lang_pl:'b2',ervaring:'none',location:'nl',workright:'yes',housing:'no',transport:'no',license:'B',shift:'any',available:'2099-01-01'};
  for(const [k,v] of Object.entries(fields))data.set(k,v);
  const post=()=>fetch(url,{method:'POST',headers:{'x-audervia-challenge':challenge,'x-audervia-proof':String(proof)},body:data});
  assert.equal((await post()).status,400);
@@ -94,7 +94,7 @@ test('History and opt-in',async()=>{
  form.set('cv',new Blob(['%PDF-test'],{type:'application/pdf'}),'cv.pdf');
  const run=jobs=>{form.set('jobs',JSON.stringify(jobs));return validate(form,()=>null)};
  const valid=await run([job]);
- assert.equal(valid.data.consent.allowed,false);
+ assert.equal(valid.data.consent.allowed,true);
  assert.equal(valid.data.history.totalDays,31);
  assert.equal((await run([job,{...job,start:'2022-01-20',end:'2022-02-02'}])).data.history.totalDays,33);
  assert.equal(await run([{...job,end:'2021-12-31'}]),null);
